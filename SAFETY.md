@@ -11,7 +11,7 @@
 ## 2. Secrets and credentials
 
 - Never ask users to paste provider API keys into the event brief or browser chat.
-- Store `DEEPSEEK_API_KEY` only in the deployment platform's secret environment-variable manager or a local, untracked `.env` file.
+- Store `DEEPSEEK_API_KEY` and `GROQ_API_KEY` only in the deployment platform's secret environment-variable manager or a local, untracked `.env` file.
 - Never commit `.env`, print secret values to logs, return them from API endpoints or include them in prompts.
 - Do not expose provider keys to frontend JavaScript, HTML, browser storage or client-visible network responses.
 - If a secret is accidentally committed or exposed, revoke/rotate it immediately and remove it from the repository history where appropriate.
@@ -36,6 +36,7 @@
 - Collect only event information needed to create the requested plan.
 - Avoid requesting sensitive personal information about guests. Use aggregate counts and operational requirements where possible.
 - Do not include attendee names, phone numbers, addresses, health details or payment information in prompts unless a separately approved feature genuinely requires them.
+- Microphone audio is captured only after the user taps Dictate, is sent in short segments to Groq for transcription, and is not stored by the EventMind app. Users should avoid dictating sensitive personal information. Provider-side handling is governed by Groq's applicable privacy and data controls.
 - Do not log full event briefs or model outputs by default. If diagnostics require content, minimise, redact and restrict retention.
 - Explain that current plans are not saved as user accounts or durable server-side projects; users can export a JSON copy.
 
@@ -44,6 +45,7 @@
 - Keep API keys on the server.
 - Before public or high-traffic use, add authentication, request rate limits, provider-spend controls and abuse monitoring. The current hackathon demo does not include production authentication or rate limiting.
 - Validate request sizes, input types, numeric bounds and model outputs.
+- Limit voice dictation to 60 seconds per user action, stop the microphone on timeout or manual stop, enforce audio upload size/type checks, and keep the Groq key server-side.
 - Escape user/model text before inserting it into the DOM. Do not use unsafe HTML insertion for untrusted content.
 - Use HTTPS deployment and keep dependencies updated.
 - Do not treat a successful health check as proof that provider credentials or the full AI workflow work.
