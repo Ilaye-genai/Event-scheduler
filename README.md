@@ -90,15 +90,16 @@ Since the app is already deployed and working:
 1. Open your project in the [Vercel Dashboard](https://vercel.com/dashboard).
 2. Go to **Settings → Environment Variables**.
 3. Add `DEEPSEEK_API_KEY` and paste your actual DeepSeek key as its value.
-4. Add or update:
+4. Add `GROQ_API_KEY` and paste your actual Groq key as its value. Keep it server-side as a secret.
+5. Add or confirm the other settings:
    - `MODEL_PROVIDER` = `deepseek`
    - `MODEL` = `deepseek-flash`
    - `APP_TIMEZONE` = `Africa/Lagos`
    - `MAX_REVISIONS` = `2`
    - `MAX_PARALLEL_CALLS` = `3`
-5. Apply the variables to the environments you use (Production, Preview, and/or Development).
-6. Go to **Deployments** and redeploy the latest deployment so the new environment variables are loaded.
-7. Open the live URL, generate a small test plan, then test microphone dictation. A successful homepage load alone does not test either provider key.
+6. Apply the variables to the environments you use (Production, Preview, and/or Development).
+7. Go to **Deployments** and redeploy the latest deployment so the new environment variables are loaded.
+8. Open the live URL, generate a small test plan, then test microphone dictation. A successful homepage load alone does not test either provider key.
 
 If Vercel still reports an authentication or provider error, check the deployment's runtime logs and confirm the key is active and has API balance/credits. API usage is billed separately by DeepSeek.
 
