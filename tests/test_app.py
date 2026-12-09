@@ -78,3 +78,26 @@ def test_transcribe_rejects_non_wav_audio(monkeypatch):
         files={"audio": ("dictation.wav", BytesIO(b"not a wav file"), "audio/wav")},
     )
     assert response.status_code == 400
+
+
+def test_venues_endpoint_uses_the_scout_service(monkeypatch):
+    async def fake_scout(location, event_type):
+        assert location == "Port Harcourt"
+        assert event_type == "Conference"
+        return {
+            "ok": True,
+            "query": location,
+            "center": {"lat": 4.8, "lon": 7.0, "label": location},
+            "radius_m": 3000,
+            "venues": [{"name": "Example Hall", "kind": "Event venue", "distance_km": 1.2}],
+            "source": "OpenStreetMap contributors",
+            "message": "",
+        }
+
+    monkeypatch.setattr("app.scout", fake_scout)
+    response = TestClient(app).get(
+        "/api/venues",
+        params={"q": "Port Harcourt", "event_type": "Conference"},
+    )
+    assert response.status_code == 200
+    assert response.json()["venues"][0]["name"] == "Example Hall"
