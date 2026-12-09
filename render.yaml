@@ -18,3 +18,5 @@ services:
         value: "3"
       - key: DEEPSEEK_API_KEY
         sync: false
+      - key: GROQ_API_KEY
+        sync: false
