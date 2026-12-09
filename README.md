@@ -36,14 +36,14 @@ The workflow starts with a draft and allows up to `MAX_REVISIONS` revision passe
 
 ## What the application does
 
-- Responsive web interface with streamed agent progress.
+- Responsive web interface with streamed agent progress and live agent status updates.
 - Schedule milestones and event-day run of show.
 - Budget allocation normalised in Python so line items add up exactly to the entered budget.
 - Contingency allocation between 5% and 15%.
 - Checklist with priorities and event-relative due dates.
 - Review status and unresolved concerns.
 - JSON export, print support and health endpoint.
-- Input validation, bounded model concurrency, cancellation and user-friendly errors.
+- Input validation, bounded model concurrency, per-IP request limiting, cancellation and user-friendly errors.
 
 The app is a planning assistant. It does not book venues, contact suppliers, process payments, retrieve live vendor prices or persist plans to user accounts.
 
