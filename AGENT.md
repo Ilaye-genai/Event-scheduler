@@ -14,7 +14,7 @@ Turn an organiser's event brief into three useful planning deliverables:
 2. A budget allocation whose calculated line items equal the user's budget exactly.
 3. A prioritised checklist with actionable tasks and event-relative due dates.
 
-The agents create planning drafts. They do not book services, spend money or confirm real-world availability.
+The agents create planning drafts. They do not book services, spend money or confirm real-world availability. The optional notes field also supports user-initiated Groq Whisper dictation, with incremental transcript updates and a 60-second recording cap.
 
 ## Agent responsibilities
 
