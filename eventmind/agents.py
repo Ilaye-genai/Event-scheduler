@@ -1,11 +1,12 @@
-"""LangGraph workflow for Mastermind -> Workhorse -> Devil's Advocate."""
+"""LangChain create_agent workers coordinated by a LangGraph workflow."""
 from __future__ import annotations
 
 import asyncio
 import operator
+import os
 from typing import Annotated, Any, TypedDict
 
-from .config import settings, validate_model_configuration
+from .config import DEEPSEEK_BASE_URL, settings, validate_model_configuration
 from .planning import (
     as_budget,
     enrich_checklist,
@@ -37,13 +38,14 @@ class ModelConfigurationError(RuntimeError):
 
 
 def build_workflow():
-    """Build a fresh graph and model client for one planning run.
+    """Build the three LangChain agents and coordinate them with LangGraph.
 
-    Imports are intentionally lazy so the web app can still start and serve its
-    landing page/health endpoint before an LLM package or API key is configured.
+    All LLM roles use langchain.agents.create_agent. LangGraph handles only the
+    deterministic application workflow, review loop and progress events.
     """
     try:
         validate_model_configuration()
+        from langchain.agents import create_agent
         from langchain.chat_models import init_chat_model
         from langgraph.graph import END, START, StateGraph
     except (ImportError, ValueError) as exc:
@@ -52,22 +54,66 @@ def build_workflow():
     try:
         model = init_chat_model(
             settings.model,
-            model_provider=settings.model_provider,
+            model_provider="openai",
+            api_key=os.environ["DEEPSEEK_API_KEY"],
+            base_url=DEEPSEEK_BASE_URL,
             temperature=0.2,
+        )
+        mastermind_agent = create_agent(
+            model=model,
+            tools=[],
+            system_prompt=(
+                "You are Mastermind, EventMind's lead event strategy and delegation agent. "
+                "Produce exactly three actionable work packages for schedule, budget and checklist. "
+                "Make assumptions and risks explicit. Do not invent confirmations."
+            ),
+            response_format=MastermindPlan,
+        )
+        workhorse_agents = {
+            deliverable: create_agent(
+                model=model,
+                tools=[],
+                system_prompt=(
+                    "You are Workhorse, EventMind's event-planning delivery agent. "
+                    "Create the requested deliverable precisely, follow the supplied event brief "
+                    "and assignment, resolve reviewer feedback, and never claim unverified bookings "
+                    "or supplier quotes."
+                ),
+                response_format=schema,
+            )
+            for deliverable, schema in OUTPUT_SCHEMAS.items()
+        }
+        devil_agent = create_agent(
+            model=model,
+            tools=[],
+            system_prompt=(
+                "You are Devil's Advocate, EventMind's independent quality auditor. "
+                "Review the proposed planning deliverable against the event facts and deterministic "
+                "checks. Approve only if there are no material defects; otherwise give concise, "
+                "actionable corrections. Never invent regulations, prices or availability."
+            ),
+            response_format=Review,
         )
     except Exception as exc:
         raise ModelConfigurationError(
-            "Could not initialise the configured model. Check MODEL_PROVIDER, MODEL and its API key."
+            "Could not initialise the DeepSeek model or LangChain agents. "
+            "Check DEEPSEEK_API_KEY, MODEL and the deployed dependencies."
         ) from exc
 
     semaphore = asyncio.Semaphore(settings.max_parallel_calls)
 
-    async def structured_call(schema, prompt: str):
+    async def invoke_agent(agent, prompt: str):
         async with semaphore:
-            return await model.with_structured_output(schema).ainvoke(prompt)
+            result = await agent.ainvoke(
+                {"messages": [{"role": "user", "content": prompt}]}
+            )
+        structured = result.get("structured_response")
+        if structured is None:
+            raise RuntimeError("Agent did not return the required structured_response.")
+        return structured
 
     async def mastermind(state: WorkflowState):
-        plan = await structured_call(MastermindPlan, mastermind_prompt(state["inp"]))
+        plan = await invoke_agent(mastermind_agent, mastermind_prompt(state["inp"]))
         task_map = {task.deliverable: task.instructions for task in plan.tasks}
         tasks = [
             {
@@ -117,7 +163,7 @@ def build_workflow():
                 previous=previous,
                 issues=issues,
             )
-            draft = await structured_call(OUTPUT_SCHEMAS[deliverable], prompt)
+            draft = await invoke_agent(workhorse_agents[deliverable], prompt)
             data = draft.model_dump()
 
             if deliverable == "budget":
@@ -152,8 +198,8 @@ def build_workflow():
         async def review_one(deliverable: str):
             data = state["results"][deliverable]
             hard_issues = hard_checks(deliverable, data, inp)
-            review = await structured_call(
-                Review,
+            review = await invoke_agent(
+                devil_agent,
                 devil_prompt(deliverable, inp, data, hard_issues),
             )
             model_issues = review.issues
@@ -162,7 +208,10 @@ def build_workflow():
                 if issue and issue not in issues:
                     issues.append(issue)
             if not review.approved and not issues:
-                issues.append("The reviewer found a material issue but did not provide a correction. Review this section manually.")
+                issues.append(
+                    "The reviewer found a material issue but did not provide a correction. "
+                    "Review this section manually."
+                )
             approved = review.approved and not hard_issues and not model_issues
             return deliverable, {"approved": approved, "issues": issues}
 
