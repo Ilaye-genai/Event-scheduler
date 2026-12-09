@@ -80,3 +80,16 @@ body[data-theme="dark"] .cal-tools,body[data-theme="dark"] .sk-card{background:v
 body[data-theme="dark"] .venue-panel,body[data-theme="dark"] .cal-tools{background:var(--white);border-color:var(--line)}
 @media(prefers-reduced-motion:reduce){.brand-mark,.brand-mark span{animation:none!important}.venue-panel{animation:none}}
 @media(max-width:600px){.venue-map{height:220px}.cal-actions{display:grid}.cal-actions .button,.cal-file{width:100%;text-align:center}}
+
+
+/* Stagger the three brand orbits so the header mark is animated as well. */
+.brand-mark span{animation:brand-orbit-fade 3.6s ease-in-out infinite}
+.brand-mark span:nth-child(2){animation-delay:-1.2s}
+.brand-mark span:nth-child(3){animation-delay:-2.4s}
+.brand-mark:after{animation:brand-dot-pulse 2.8s ease-in-out infinite}
+@keyframes brand-orbit-fade{0%,100%{opacity:.58}50%{opacity:1}}
+@keyframes brand-dot-pulse{
+  0%,100%{transform:scale(1);box-shadow:0 0 9px color-mix(in srgb,var(--purple) 55%,transparent)}
+  50%{transform:scale(1.35);box-shadow:0 0 13px color-mix(in srgb,var(--purple) 75%,transparent)}
+}
+@media(prefers-reduced-motion:reduce){.brand-mark span,.brand-mark:after{animation:none!important}}
