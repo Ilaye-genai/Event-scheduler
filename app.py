@@ -63,6 +63,7 @@ async def health():
 
 @app.post("/api/plan")
 async def plan_event(payload: EventRequest, request: Request):
+    _rate_limit(request)
     try:
         workflow = build_workflow()
     except ModelConfigurationError as exc:
@@ -75,7 +76,7 @@ async def plan_event(payload: EventRequest, request: Request):
         pending = None
         try:
             graph_input = initial_state(event_input)
-            graph_stream = workflow.astream(graph_input, stream_mode="updates")
+            graph_stream = workflow.astream(graph_input, stream_mode=["updates", "custom"])
             iterator = graph_stream.__aiter__()
             pending = asyncio.create_task(iterator.__anext__())
             while True:
@@ -89,15 +90,18 @@ async def plan_event(payload: EventRequest, request: Request):
                     yield ": keep-alive\n\n"
                     continue
                 try:
-                    update = pending.result()
+                    mode, update = pending.result()
                 except StopAsyncIteration:
                     break
                 if await request.is_disconnected():
                     logger.info("Client disconnected while EventMind was planning.")
                     return
-                for node_update in update.values():
-                    for event in node_update.get("events", []):
-                        yield sse(event)
+                if mode == "custom":
+                    yield sse(update)
+                else:
+                    for node_update in update.values():
+                        for event in (node_update or {}).get("events", []):
+                            yield sse(event)
                 pending = asyncio.create_task(iterator.__anext__())
             yield sse({"type": "complete"})
         except asyncio.CancelledError:
