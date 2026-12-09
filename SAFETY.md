@@ -11,7 +11,7 @@
 ## 2. Secrets and credentials
 
 - Never ask users to paste provider API keys into the event brief or browser chat.
-- Store `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` only in the deployment platform's secret environment-variable manager or a local, untracked `.env` file.
+- Store `DEEPSEEK_API_KEY` only in the deployment platform's secret environment-variable manager or a local, untracked `.env` file.
 - Never commit `.env`, print secret values to logs, return them from API endpoints or include them in prompts.
 - Do not expose provider keys to frontend JavaScript, HTML, browser storage or client-visible network responses.
 - If a secret is accidentally committed or exposed, revoke/rotate it immediately and remove it from the repository history where appropriate.
