@@ -4,10 +4,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+
+import httpx
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -121,6 +124,56 @@ async def plan_event(payload: EventRequest, request: Request):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@app.post("/api/transcribe")
+async def transcribe_audio(audio: UploadFile = File(...)):
+    """Transcribe one short, independently encoded WAV segment using Groq Whisper.
+
+    The browser sends approximately ten-second PCM/WAV segments while recording.
+    Groq's transcription endpoint is file-based, so the UI streams progress by
+    progressively submitting segments rather than keeping one long upload open.
+    """
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Voice input is not configured yet. Add GROQ_API_KEY to the server environment.",
+        )
+
+    content = await audio.read(5 * 1024 * 1024 + 1)
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Audio segment is too large.")
+    if len(content) < 44 or content[:4] != b"RIFF" or content[8:12] != b"WAVE":
+        raise HTTPException(status_code=400, detail="The audio segment is not a valid WAV recording.")
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(35.0, connect=5.0)) as client:
+            response = await client.post(
+                "https://api.groq.com/openai/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                data={
+                    "model": "whisper-large-v3-turbo",
+                    "response_format": "json",
+                    "temperature": "0",
+                },
+                files={"file": ("dictation.wav", content, "audio/wav")},
+            )
+        if response.status_code == 401 or response.status_code == 403:
+            raise HTTPException(status_code=503, detail="Groq rejected the configured API key. Check GROQ_API_KEY.")
+        if response.status_code == 429:
+            raise HTTPException(status_code=429, detail="Groq's transcription rate limit was reached. Please try again shortly.")
+        if response.status_code >= 400:
+            logger.warning("Groq transcription request failed with status %s", response.status_code)
+            raise HTTPException(status_code=502, detail="Groq could not transcribe this audio segment. Please try again.")
+        result = response.json()
+        transcript = result.get("text", "").strip() if isinstance(result, dict) else ""
+        return {"text": transcript}
+    except httpx.TimeoutException as exc:
+        raise HTTPException(status_code=504, detail="Groq transcription timed out. Please try again.") from exc
+    except httpx.HTTPError as exc:
+        logger.warning("Groq transcription transport error: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Could not connect to Groq transcription. Please try again.") from exc
 
 
 if __name__ == "__main__":
