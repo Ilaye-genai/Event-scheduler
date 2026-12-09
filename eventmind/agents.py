@@ -33,6 +33,16 @@ class WorkflowState(TypedDict):
     events: Annotated[list[dict[str, Any]], operator.add]
 
 
+def emit(**event) -> None:
+    """Send progress events to the custom LangGraph stream when available."""
+    try:
+        from langgraph.config import get_stream_writer
+        get_stream_writer()({"type": "progress", **event})
+    except Exception:
+        # Progress is optional; agent execution must continue without a stream writer.
+        pass
+
+
 class ModelConfigurationError(RuntimeError):
     """Raised when the app cannot initialise its configured model provider."""
 
@@ -58,6 +68,7 @@ def build_workflow():
             api_key=os.environ["DEEPSEEK_API_KEY"],
             base_url=DEEPSEEK_BASE_URL,
             temperature=0.2,
+            extra_body={"thinking": {"type": "disabled"}},
         )
         mastermind_agent = create_agent(
             model=model,
@@ -113,7 +124,9 @@ def build_workflow():
         return structured
 
     async def mastermind(state: WorkflowState):
+        emit(agent="mastermind", state="start")
         plan = await invoke_agent(mastermind_agent, mastermind_prompt(state["inp"]))
+        emit(agent="mastermind", state="done")
         task_map = {task.deliverable: task.instructions for task in plan.tasks}
         tasks = [
             {
@@ -156,6 +169,7 @@ def build_workflow():
             previous_review = state["reviews"].get(deliverable, {})
             issues = previous_review.get("issues", [])
             previous = state["results"].get(deliverable)
+            emit(agent="workhorse", deliverable=deliverable, state="start", round=state["revision"])
             prompt = workhorse_prompt(
                 deliverable=deliverable,
                 inp=inp,
@@ -165,6 +179,7 @@ def build_workflow():
             )
             draft = await invoke_agent(workhorse_agents[deliverable], prompt)
             data = draft.model_dump()
+            emit(agent="workhorse", deliverable=deliverable, state="done", round=state["revision"])
 
             if deliverable == "budget":
                 data = {"lines": normalize_budget(data["lines"], as_budget(inp))}
@@ -198,6 +213,7 @@ def build_workflow():
         async def review_one(deliverable: str):
             data = state["results"][deliverable]
             hard_issues = hard_checks(deliverable, data, inp)
+            emit(agent="devil", deliverable=deliverable, state="start", round=state["revision"])
             review = await invoke_agent(
                 devil_agent,
                 devil_prompt(deliverable, inp, data, hard_issues),
@@ -213,6 +229,7 @@ def build_workflow():
                     "Review this section manually."
                 )
             approved = review.approved and not hard_issues and not model_issues
+            emit(agent="devil", deliverable=deliverable, state="done", approved=approved, round=state["revision"])
             return deliverable, {"approved": approved, "issues": issues}
 
         pairs = await asyncio.gather(*(review_one(deliverable) for deliverable in pending))
