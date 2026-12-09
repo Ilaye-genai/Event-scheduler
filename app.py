@@ -2,21 +2,21 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import io
+import json
 import logging
 import os
 import wave
-
-import httpx
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+import httpx
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from eventmind.agents import ModelConfigurationError, build_workflow, initial_state
+from eventmind.places import scout
 from eventmind.schemas import EventRequest
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -26,9 +26,8 @@ logger = logging.getLogger("eventmind")
 app = FastAPI(
     title="EventMind",
     description="A three-agent event planner: Mastermind, Workhorse and Devil's Advocate.",
-    version="2.0.0",
+    version="2.1.0",
 )
-
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
@@ -38,8 +37,7 @@ def sse(event: dict[str, Any]) -> str:
 
 
 def friendly_error(exc: Exception) -> str:
-    name = type(exc).__name__.lower()
-    message = str(exc).lower()
+    name, message = type(exc).__name__.lower(), str(exc).lower()
     if "ratelimit" in name or "rate limit" in message or "429" in message:
         return "The AI provider rate limit was reached. Wait a little, then run the plan again."
     if "timeout" in name or "timed out" in message:
@@ -64,16 +62,33 @@ async def health():
 _HITS: dict[str, list[float]] = {}
 
 
-def _rate_limit(request: Request, limit: int = 8, window: int = 600) -> None:
-    """Simple in-memory per-IP limiter for the public demo."""
+def _rate_limit(request: Request, limit: int = 8, window: int = 600, bucket: str = "plan") -> None:
+    """Small per-IP limiter so a public link cannot drain the API keys."""
     import time
+
     ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
     now = time.time()
-    hits = [t for t in _HITS.get(ip, []) if now - t < window]
+    key = f"{bucket}:{ip}"
+    hits = [t for t in _HITS.get(key, []) if now - t < window]
     if len(hits) >= limit:
-        raise HTTPException(status_code=429, detail="Too many plans from this connection. Please wait a few minutes.")
+        raise HTTPException(status_code=429, detail="Too many requests from this connection. Please wait a few minutes.")
     hits.append(now)
-    _HITS[ip] = hits
+    _HITS[key] = hits
+
+
+@app.get("/api/venues")
+async def venues(
+    request: Request,
+    q: str = Query(..., min_length=2, max_length=120),
+    event_type: str = Query("", max_length=80),
+):
+    """Live location preview: geocode + nearby venues from OpenStreetMap (no API key)."""
+    _rate_limit(request, limit=30, bucket="venues")
+    try:
+        return await asyncio.wait_for(scout(q, event_type), 30)
+    except Exception:
+        logger.exception("Venue lookup failed")
+        return {"ok": False, "query": q, "message": "Map lookup timed out. Please try again."}
 
 
 @app.post("/api/plan")
@@ -84,18 +99,29 @@ async def plan_event(payload: EventRequest, request: Request):
     except ModelConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    # JSON-mode output normalises date and Decimal values for LangGraph and the prompts.
     event_input = payload.model_dump(mode="json", by_alias=False)
 
     async def stream_events():
         pending = None
         try:
+            if event_input.get("location") and event_input.get("event_format") != "virtual":
+                yield sse({"type": "progress", "agent": "scout", "state": "start", "location": event_input["location"]})
+                try:
+                    scouted = await asyncio.wait_for(scout(event_input["location"], event_input["event_type"]), 28)
+                except Exception:
+                    scouted = {"ok": False, "query": event_input["location"],
+                               "message": "Venue lookup timed out; planning without map data."}
+                if scouted.get("ok") and scouted.get("venues"):
+                    event_input["venues"] = [
+                        {k: v[k] for k in ("name", "kind", "distance_km")} for v in scouted["venues"][:10]
+                    ]
+                yield sse({"type": "venues", **scouted})
+                yield sse({"type": "progress", "agent": "scout", "state": "done"})
             graph_input = initial_state(event_input)
             graph_stream = workflow.astream(graph_input, stream_mode=["updates", "custom"])
             iterator = graph_stream.__aiter__()
             pending = asyncio.create_task(iterator.__anext__())
             while True:
-                # Heartbeats keep Render/proxy connections alive during a slow model call.
                 finished, _ = await asyncio.wait({pending}, timeout=15)
                 if not finished:
                     if await request.is_disconnected():
@@ -121,7 +147,7 @@ async def plan_event(payload: EventRequest, request: Request):
             yield sse({"type": "complete"})
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # provider errors occur after the stream has started
+        except Exception as exc:
             logger.exception("EventMind planning run failed")
             yield sse({"type": "error", "message": friendly_error(exc)})
         finally:
@@ -133,7 +159,6 @@ async def plan_event(payload: EventRequest, request: Request):
                 except (asyncio.CancelledError, StopAsyncIteration):
                     pass
                 except Exception:
-                    # The original task error has already been surfaced above.
                     pass
 
     return StreamingResponse(
@@ -149,12 +174,7 @@ async def plan_event(payload: EventRequest, request: Request):
 
 @app.post("/api/transcribe")
 async def transcribe_audio(audio: UploadFile = File(...)):
-    """Transcribe one short, independently encoded WAV segment using Groq Whisper.
-
-    The browser sends approximately ten-second PCM/WAV segments while recording.
-    Groq's transcription endpoint is file-based, so the UI streams progress by
-    progressively submitting segments rather than keeping one long upload open.
-    """
+    """Transcribe one short, independently encoded WAV segment using Groq Whisper."""
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         raise HTTPException(
@@ -182,14 +202,10 @@ async def transcribe_audio(audio: UploadFile = File(...)):
             response = await client.post(
                 "https://api.groq.com/openai/v1/audio/transcriptions",
                 headers={"Authorization": f"Bearer {api_key}"},
-                data={
-                    "model": "whisper-large-v3-turbo",
-                    "response_format": "json",
-                    "temperature": "0",
-                },
+                data={"model": "whisper-large-v3-turbo", "response_format": "json", "temperature": "0"},
                 files={"file": ("dictation.wav", content, "audio/wav")},
             )
-        if response.status_code == 401 or response.status_code == 403:
+        if response.status_code in (401, 403):
             raise HTTPException(status_code=503, detail="Groq rejected the configured API key. Check GROQ_API_KEY.")
         if response.status_code == 429:
             raise HTTPException(status_code=429, detail="Groq's transcription rate limit was reached. Please try again shortly.")
@@ -197,8 +213,7 @@ async def transcribe_audio(audio: UploadFile = File(...)):
             logger.warning("Groq transcription request failed with status %s", response.status_code)
             raise HTTPException(status_code=502, detail="Groq could not transcribe this audio segment. Please try again.")
         result = response.json()
-        transcript = result.get("text", "").strip() if isinstance(result, dict) else ""
-        return {"text": transcript}
+        return {"text": result.get("text", "").strip() if isinstance(result, dict) else ""}
     except httpx.TimeoutException as exc:
         raise HTTPException(status_code=504, detail="Groq transcription timed out. Please try again.") from exc
     except httpx.HTTPError as exc:
@@ -208,5 +223,4 @@ async def transcribe_audio(audio: UploadFile = File(...)):
 
 if __name__ == "__main__":
     import uvicorn
-
     uvicorn.run("app:app", host="0.0.0.0", port=8000, reload=True)
