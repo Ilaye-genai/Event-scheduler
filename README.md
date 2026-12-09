@@ -79,14 +79,42 @@ cp .env.example .env
 uvicorn app:app --reload
 ```
 
-## Deploy on Render
+## Deploy and test from a phone (Render)
 
-1. Push the contents of this folder to a GitHub repository.
-2. In Render, choose **New → Blueprint** and select the repository; Render will read `render.yaml`.
-3. Set the secret `ANTHROPIC_API_KEY` in the Render service environment (or change the provider and use its key).
-4. Deploy and open the HTTPS URL Render gives you.
+You do not need your laptop switched on. Render builds and runs the app from GitHub in its cloud.
 
-The service uses `/api/health` as its health check. The API key must be configured as a secret environment variable; do not put it in source code or commit `.env`.
+1. Open [Render](https://render.com/) in your phone browser and sign in.
+2. Connect your GitHub account and authorise access to `Ilaye-genai/Event-scheduler`.
+3. In the Render dashboard, choose **New → Blueprint** and select this repository. Render reads `render.yaml`. If you prefer manual setup, choose **New → Web Service` and use the settings below.
+4. Open the created service's **Environment** page. Add `ANTHROPIC_API_KEY` with your real provider key. Keep it private; never put it in GitHub or the app's browser form. The blueprint defaults to Anthropic. For OpenAI, set `MODEL_PROVIDER=openai`, choose a model available to your account, and add `OPENAI_API_KEY`.
+5. Save the environment changes and deploy/redeploy the service.
+6. Wait for the deploy to report **Live**, then open the HTTPS `.onrender.com` URL on your phone. Submit a small test event to exercise the actual agents.
+
+Manual Web Service settings if needed:
+- Repository: `Ilaye-genai/Event-scheduler`
+- Runtime: Python
+- Build command: `pip install -r requirements.txt`
+- Start command: `uvicorn app:app --host 0.0.0.0 --port $PORT`
+- Health check path: `/api/health`
+- Environment: `MODEL_PROVIDER=anthropic`, `MODEL=claude-sonnet-4-5`, `APP_TIMEZONE=Africa/Lagos`, `MAX_REVISIONS=2`, plus the provider API key as a secret.
+
+The service uses `/api/health` as its health check. A successful health check confirms that the web server is running; it does **not** prove the model key works. Run a real plan to test the provider connection.
+
+### Free-tier behaviour
+
+Render offers free web services for testing, but free services spin down after 15 minutes without traffic and can take about a minute to wake. The free filesystem is ephemeral, so this app must not rely on local files for permanent plan storage. Provider API usage is separate and may cost money. Check your provider's billing and set usage limits before testing.
+
+### Other option: Railway
+
+Railway can also deploy from GitHub. Create a project from this repository, add the same environment variables in the service's **Variables** tab (its Raw Editor can accept dotenv-style variables), then generate a public domain in service networking settings. Railway's pricing/credits depend on the current account offer; do not assume it is permanently free.
+
+## Agent reference documents
+
+- `AGENT.md` — roles, responsibilities and orchestration contract.
+- `SKILLS.md` — planning, quality and maintenance capabilities.
+- `SAFETY.md` — prompt-injection, secrets, privacy, tool permissions and release safeguards.
+
+These documents complement the executable prompts in `eventmind/prompts.py`; update both when changing agent behaviour.
 
 ## Run tests
 
