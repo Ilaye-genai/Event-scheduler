@@ -191,3 +191,17 @@ EventMind/
 - The health endpoint confirms that the web server is running; it does not verify the API key or model. Test by generating a plan.
 - Model output is validated against schemas, while budget calculations and date enrichment remain deterministic Python operations.
 - The agents do not provide professional legal, safety or event-production certification. Confirm important local requirements with qualified people.
+
+
+## Venue scouting and calendar tools
+
+EventMind can preview nearby places for an in-person or hybrid event using OpenStreetMap data. It geocodes the entered location with Nominatim (Photon fallback), then queries Overpass for named venues, dining options and outdoor spaces. No map API key is required. Results are cached for one hour, requests identify the app with a User-Agent, and venue lookups are rate-limited separately from plan generation.
+
+- Venue API: `GET /api/venues?q=Port%20Harcourt&event_type=conference`
+- Map tiles and venue data are provided by OpenStreetMap contributors.
+- Venue names, locations and websites are community-maintained map data; organisers must confirm availability, pricing and suitability directly.
+- If map services are unavailable, EventMind continues planning without venue results.
+
+After a plan is generated, the interface can export the schedule and checklist as an `.ics` calendar file, open individual schedule items in Google Calendar, and compare plan dates with a user-selected `.ics` calendar export. Calendar clash checking happens in the browser; EventMind does not connect to or upload a user's calendar.
+
+The header's three-orbit atom mark is animated with CSS. The animation respects the device's reduced-motion accessibility setting.
