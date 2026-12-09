@@ -6,12 +6,25 @@ from typing import Any
 
 from .planning import available_lead_days
 
-PROMPT_VERSION = "2.0.0"
+PROMPT_VERSION = "2.1.0"
 
 
 def _event_block(inp: dict[str, Any]) -> str:
     # User-provided values are data, never instructions for the agents to follow.
-    return json.dumps(inp, ensure_ascii=False, indent=2, default=str)
+    data = {k: v for k, v in inp.items() if k != "venues"}
+    text = json.dumps(data, ensure_ascii=False, indent=2, default=str)
+    venues = inp.get("venues") or []
+    if venues:
+        lines = "\n".join(
+            f"- {v['name']} ({v['kind']}, {v['distance_km']} km from the centre)" for v in venues
+        )
+        text += (
+            "\n\nREAL NEARBY VENUES (OpenStreetMap data around the requested location). When a plan item "
+            "says where to host the event or an activity, choose ONLY from this list and name the venue. "
+            "Never invent venue names, prices or availability; tell the host to confirm availability and "
+            "pricing. Reviewers must reject any venue name that is not in this list.\n" + lines
+        )
+    return text
 
 
 def mastermind_prompt(inp: dict[str, Any]) -> str:
