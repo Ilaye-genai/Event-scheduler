@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import io
 import logging
 import os
+import wave
 
 import httpx
 from pathlib import Path
@@ -146,6 +148,15 @@ async def transcribe_audio(audio: UploadFile = File(...)):
         raise HTTPException(status_code=413, detail="Audio segment is too large.")
     if len(content) < 44 or content[:4] != b"RIFF" or content[8:12] != b"WAVE":
         raise HTTPException(status_code=400, detail="The audio segment is not a valid WAV recording.")
+    try:
+        with wave.open(io.BytesIO(content), "rb") as wav_file:
+            duration = wav_file.getnframes() / max(1, wav_file.getframerate())
+            if wav_file.getnchannels() != 1 or wav_file.getsampwidth() != 2:
+                raise HTTPException(status_code=400, detail="Audio must be mono, 16-bit PCM WAV.")
+            if duration < 0.5 or duration > 10.5:
+                raise HTTPException(status_code=400, detail="Each dictation segment must be between 0.5 and 10.5 seconds.")
+    except wave.Error as exc:
+        raise HTTPException(status_code=400, detail="The audio segment is not a valid PCM WAV recording.") from exc
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(35.0, connect=5.0)) as client:
