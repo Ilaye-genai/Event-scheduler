@@ -47,10 +47,11 @@ The workflow starts with a draft and allows up to `MAX_REVISIONS` revision passe
 
 The app is a planning assistant. It does not book venues, contact suppliers, process payments, retrieve live vendor prices or persist plans to user accounts.
 
-## Configure the API key
+## Configure the API keys
 
 1. Create a DeepSeek API key from the [DeepSeek Platform](https://platform.deepseek.com/api_keys).
-2. Add it to your deployment's server-side environment variables. Never put it in frontend code, commit it to GitHub or paste it into an event description.
+2. Create a Groq API key from the [Groq Console](https://console.groq.com/keys) for voice dictation.
+3. Add both keys to your deployment's server-side environment variables. Never put them in frontend code, commit them to GitHub or paste them into an event description.
 
 Use these values:
 
@@ -58,12 +59,29 @@ Use these values:
 MODEL_PROVIDER=deepseek
 MODEL=deepseek-flash
 DEEPSEEK_API_KEY=your_real_deepseek_api_key
+GROQ_API_KEY=your_real_groq_api_key
 APP_TIMEZONE=Africa/Lagos
 MAX_REVISIONS=2
 MAX_PARALLEL_CALLS=3
 ```
 
-You do not need an Anthropic key or an OpenAI key for this configuration.
+You do not need an Anthropic key or an OpenAI key for this configuration. DeepSeek powers the event-planning agents; Groq is used only for Whisper speech transcription.
+
+
+## Voice dictation (Groq Whisper)
+
+The optional voice control sits underneath **“What else should the agents know?”**. On supported HTTPS browsers, users can tap **Dictate**, speak, and see the transcript appended to the notes field while they are speaking. They can stop manually, edit the text, or let the one-minute limit stop recording automatically.
+
+- Speech model: `whisper-large-v3-turbo` on Groq.
+- The browser captures audio locally and packages it into valid, mono PCM WAV segments of approximately 10 seconds.
+- Each segment is sent to the EventMind backend and transcribed by Groq; recognised text is appended progressively as each segment returns.
+- The microphone is stopped automatically after 60 seconds. Users can also stop it at any time.
+- The `GROQ_API_KEY` stays on the server and is never sent to browser JavaScript.
+- The application does not write microphone audio to its filesystem or a database. Audio segments are transmitted to Groq for transcription; consult Groq's current privacy and data controls for provider-side handling.
+
+**Streaming limitation:** Groq's documented Whisper transcription endpoint accepts an audio file and returns a transcription; it does not expose token-by-token live streaming. EventMind therefore gives near-live, incremental updates by transcribing short audio segments during recording. Each segment appears after that request completes, rather than word-by-word as audio enters the model. [Groq speech-to-text documentation](https://console.groq.com/docs/speech-to-text).
+
+Groq lists `whisper-large-v3-turbo` at $0.04 per audio hour with a minimum billed length of 10 seconds per request. Since dictation is split into about 10-second segments, a full one-minute dictation is typically up to six transcription requests. Check current pricing and account limits before public use.
 
 ## Update your existing Vercel deployment
 
@@ -80,7 +98,7 @@ Since the app is already deployed and working:
    - `MAX_PARALLEL_CALLS` = `3`
 5. Apply the variables to the environments you use (Production, Preview, and/or Development).
 6. Go to **Deployments** and redeploy the latest deployment so the new environment variables are loaded.
-7. Open the live URL and generate a small test plan. A successful homepage load alone does not test the DeepSeek key; run an actual plan.
+7. Open the live URL, generate a small test plan, then test microphone dictation. A successful homepage load alone does not test either provider key.
 
 If Vercel still reports an authentication or provider error, check the deployment's runtime logs and confirm the key is active and has API balance/credits. API usage is billed separately by DeepSeek.
 
@@ -167,7 +185,7 @@ EventMind/
 
 ## Safety and deployment notes
 
-- Keep `DEEPSEEK_API_KEY` on the server only. Do not expose it in browser JavaScript or commit it.
+- Keep `DEEPSEEK_API_KEY` and `GROQ_API_KEY` on the server only. Do not expose them in browser JavaScript or commit them.
 - Public unauthenticated deployments can allow others to trigger API usage. Before sharing widely, add authentication, request rate limits and provider-spend controls.
 - The health endpoint confirms that the web server is running; it does not verify the API key or model. Test by generating a plan.
 - Model output is validated against schemas, while budget calculations and date enrichment remain deterministic Python operations.
