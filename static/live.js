@@ -271,7 +271,8 @@
       const center = L.marker([data.center.lat, data.center.lon]).addTo(stateLive.layer).bindPopup("Your requested location");
       const points = [[data.center.lat, data.center.lon]];
       venues.forEach(venue => {
-        const popup = document.createElement("div"); popup.textContent = venue.name + " · " + venue.distance_km + " km";\n        const marker = L.marker([venue.lat, venue.lon]).addTo(stateLive.layer).bindPopup(popup);
+        const popup = document.createElement("div"); popup.textContent = venue.name + " · " + venue.distance_km + " km";
+        const marker = L.marker([venue.lat, venue.lon]).addTo(stateLive.layer).bindPopup(popup);
         stateLive.markers.push(marker); points.push([venue.lat, venue.lon]);
       });
       const focusVenue = card => {
