@@ -61,6 +61,21 @@ async def health():
     return {"status": "ok", "service": "EventMind", "version": app.version}
 
 
+_HITS: dict[str, list[float]] = {}
+
+
+def _rate_limit(request: Request, limit: int = 8, window: int = 600) -> None:
+    """Simple in-memory per-IP limiter for the public demo."""
+    import time
+    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
+    now = time.time()
+    hits = [t for t in _HITS.get(ip, []) if now - t < window]
+    if len(hits) >= limit:
+        raise HTTPException(status_code=429, detail="Too many plans from this connection. Please wait a few minutes.")
+    hits.append(now)
+    _HITS[ip] = hits
+
+
 @app.post("/api/plan")
 async def plan_event(payload: EventRequest, request: Request):
     _rate_limit(request)
