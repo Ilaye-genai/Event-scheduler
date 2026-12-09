@@ -33,10 +33,16 @@ This document describes the capabilities agents may use while planning and maint
 - Give Workhorse actionable corrections.
 - Keep unresolved issues visible after the configured revision limit.
 
+### Voice dictation
+- Capture microphone audio only after an explicit user action and use the browser's secure media APIs.
+- Stream incremental text into the optional event-notes field by sending short, valid audio segments to the backend for Groq Whisper transcription.
+- Enforce the one-minute session limit and allow manual stop and text editing.
+- Keep the Groq credential on the backend; never expose it in frontend code.
+
 ## Coding and maintenance skills
 
 - Read the existing implementation before editing; preserve the FastAPI + LangGraph architecture unless a deliberate migration is approved.
-- Build the three LLM roles with `langchain.agents.create_agent`; do not use deprecated `langgraph.prebuilt.create_react_agent`.\n- Keep LangGraph for workflow orchestration and revision routing.\n- Use the DeepSeek OpenAI-compatible API through `langchain-openai`, with `deepseek-flash` as the default model.\n- Keep agent prompts in `eventmind/prompts.py`, schemas in `eventmind/schemas.py`, deterministic planning logic in `eventmind/planning.py`, and agent construction/routing in `eventmind/agents.py`.
+- Build the three LLM roles with `langchain.agents.create_agent`; do not use deprecated `langgraph.prebuilt.create_react_agent`.\n- Keep LangGraph for workflow orchestration and revision routing.\n- Use the DeepSeek OpenAI-compatible API through `langchain-openai`, with `deepseek-flash` as the default model. Use Groq's `whisper-large-v3-turbo` only for speech transcription.\n- Keep agent prompts in `eventmind/prompts.py`, schemas in `eventmind/schemas.py`, deterministic planning logic in `eventmind/planning.py`, and agent construction/routing in `eventmind/agents.py`.
 - Keep browser behavior in `static/app.js`, markup in `static/index.html`, and styles in `static/styles.css`.
 - Run `pytest -q` and relevant syntax checks after changes.
 - Update README and tests when changing setup, environment variables, endpoints or workflow behavior.
