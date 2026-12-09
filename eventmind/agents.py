@@ -1,0 +1,238 @@
+"""LangGraph workflow for Mastermind -> Workhorse -> Devil's Advocate."""
+from __future__ import annotations
+
+import asyncio
+import operator
+from typing import Annotated, Any, TypedDict
+
+from .config import settings, validate_model_configuration
+from .planning import (
+    as_budget,
+    enrich_checklist,
+    enrich_schedule,
+    hard_checks,
+    normalize_budget,
+)
+from .prompts import (
+    PROMPT_VERSION,
+    devil_prompt,
+    mastermind_prompt,
+    workhorse_prompt,
+)
+from .schemas import DELIVERABLES, OUTPUT_SCHEMAS, MastermindPlan, Review
+
+
+class WorkflowState(TypedDict):
+    inp: dict[str, Any]
+    strategy: dict[str, Any]
+    tasks: list[dict[str, Any]]
+    results: dict[str, Any]
+    reviews: dict[str, Any]
+    revision: int
+    events: Annotated[list[dict[str, Any]], operator.add]
+
+
+class ModelConfigurationError(RuntimeError):
+    """Raised when the app cannot initialise its configured model provider."""
+
+
+def build_workflow():
+    """Build a fresh graph and model client for one planning run.
+
+    Imports are intentionally lazy so the web app can still start and serve its
+    landing page/health endpoint before an LLM package or API key is configured.
+    """
+    try:
+        validate_model_configuration()
+        from langchain.chat_models import init_chat_model
+        from langgraph.graph import END, START, StateGraph
+    except (ImportError, ValueError) as exc:
+        raise ModelConfigurationError(str(exc)) from exc
+
+    try:
+        model = init_chat_model(
+            settings.model,
+            model_provider=settings.model_provider,
+            temperature=0.2,
+        )
+    except Exception as exc:
+        raise ModelConfigurationError(
+            "Could not initialise the configured model. Check MODEL_PROVIDER, MODEL and its API key."
+        ) from exc
+
+    semaphore = asyncio.Semaphore(settings.max_parallel_calls)
+
+    async def structured_call(schema, prompt: str):
+        async with semaphore:
+            return await model.with_structured_output(schema).ainvoke(prompt)
+
+    async def mastermind(state: WorkflowState):
+        plan = await structured_call(MastermindPlan, mastermind_prompt(state["inp"]))
+        task_map = {task.deliverable: task.instructions for task in plan.tasks}
+        tasks = [
+            {
+                "deliverable": deliverable,
+                "instructions": task_map.get(
+                    deliverable,
+                    f"Create a complete, practical {deliverable} tailored to this event.",
+                ),
+            }
+            for deliverable in DELIVERABLES
+        ]
+        strategy = {
+            "summary": plan.summary,
+            "assumptions": plan.assumptions,
+            "risks_to_watch": plan.risks_to_watch,
+        }
+        return {
+            "strategy": strategy,
+            "tasks": tasks,
+            "events": [{
+                "agent": "mastermind",
+                "type": "plan",
+                "summary": plan.summary,
+                "assumptions": plan.assumptions,
+                "risks_to_watch": plan.risks_to_watch,
+                "tasks": tasks,
+                "prompt_version": PROMPT_VERSION,
+            }],
+        }
+
+    async def workhorse(state: WorkflowState):
+        inp = state["inp"]
+        todo = [
+            task for task in state["tasks"]
+            if not state["reviews"].get(task["deliverable"], {}).get("approved", False)
+        ]
+
+        async def create_one(task: dict[str, Any]):
+            deliverable = task["deliverable"]
+            previous_review = state["reviews"].get(deliverable, {})
+            issues = previous_review.get("issues", [])
+            previous = state["results"].get(deliverable)
+            prompt = workhorse_prompt(
+                deliverable=deliverable,
+                inp=inp,
+                instructions=task["instructions"],
+                previous=previous,
+                issues=issues,
+            )
+            draft = await structured_call(OUTPUT_SCHEMAS[deliverable], prompt)
+            data = draft.model_dump()
+
+            if deliverable == "budget":
+                data = {"lines": normalize_budget(data["lines"], as_budget(inp))}
+            elif deliverable == "schedule":
+                data = enrich_schedule(data, inp)
+            elif deliverable == "checklist":
+                data = enrich_checklist(data, inp)
+            return deliverable, data
+
+        pairs = await asyncio.gather(*(create_one(task) for task in todo))
+        new_results = dict(pairs)
+        return {
+            "results": {**state["results"], **new_results},
+            "events": [{
+                "agent": "workhorse",
+                "type": "draft",
+                "deliverable": deliverable,
+                "round": state["revision"],
+                "data": data,
+            } for deliverable, data in pairs],
+        }
+
+    async def devil(state: WorkflowState):
+        inp = state["inp"]
+        pending = [
+            deliverable for deliverable in DELIVERABLES
+            if deliverable in state["results"]
+            and not state["reviews"].get(deliverable, {}).get("approved", False)
+        ]
+
+        async def review_one(deliverable: str):
+            data = state["results"][deliverable]
+            hard_issues = hard_checks(deliverable, data, inp)
+            review = await structured_call(
+                Review,
+                devil_prompt(deliverable, inp, data, hard_issues),
+            )
+            model_issues = review.issues
+            issues: list[str] = []
+            for issue in [*hard_issues, *model_issues]:
+                if issue and issue not in issues:
+                    issues.append(issue)
+            if not review.approved and not issues:
+                issues.append("The reviewer found a material issue but did not provide a correction. Review this section manually.")
+            approved = review.approved and not hard_issues and not model_issues
+            return deliverable, {"approved": approved, "issues": issues}
+
+        pairs = await asyncio.gather(*(review_one(deliverable) for deliverable in pending))
+        new_reviews = dict(pairs)
+        next_revision = state["revision"] + 1
+        return {
+            "reviews": {**state["reviews"], **new_reviews},
+            "revision": next_revision,
+            "events": [{
+                "agent": "devil",
+                "type": "review",
+                "deliverable": deliverable,
+                "round": state["revision"],
+                **review,
+            } for deliverable, review in pairs],
+        }
+
+    def route_after_review(state: WorkflowState) -> str:
+        all_approved = all(
+            state["reviews"].get(deliverable, {}).get("approved", False)
+            for deliverable in DELIVERABLES
+        )
+        if all_approved or state["revision"] > settings.max_revisions:
+            return "finalize"
+        return "workhorse"
+
+    def finalize(state: WorkflowState):
+        all_approved = all(
+            state["reviews"].get(deliverable, {}).get("approved", False)
+            for deliverable in DELIVERABLES
+        )
+        return {
+            "events": [{
+                "agent": "system",
+                "type": "final",
+                "strategy": state["strategy"],
+                "results": state["results"],
+                "reviews": state["reviews"],
+                "rounds": state["revision"],
+                "all_approved": all_approved,
+                "prompt_version": PROMPT_VERSION,
+                "input": state["inp"],
+            }],
+        }
+
+    graph = StateGraph(WorkflowState)
+    graph.add_node("mastermind", mastermind)
+    graph.add_node("workhorse", workhorse)
+    graph.add_node("devils_advocate", devil)
+    graph.add_node("finalize", finalize)
+    graph.add_edge(START, "mastermind")
+    graph.add_edge("mastermind", "workhorse")
+    graph.add_edge("workhorse", "devils_advocate")
+    graph.add_conditional_edges(
+        "devils_advocate",
+        route_after_review,
+        {"workhorse": "workhorse", "finalize": "finalize"},
+    )
+    graph.add_edge("finalize", END)
+    return graph.compile()
+
+
+def initial_state(event_input: dict[str, Any]) -> WorkflowState:
+    return {
+        "inp": event_input,
+        "strategy": {},
+        "tasks": [],
+        "results": {},
+        "reviews": {},
+        "revision": 0,
+        "events": [],
+    }
