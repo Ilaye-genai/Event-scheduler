@@ -114,14 +114,21 @@ def build_workflow():
     semaphore = asyncio.Semaphore(settings.max_parallel_calls)
 
     async def invoke_agent(agent, prompt: str):
-        async with semaphore:
-            result = await agent.ainvoke(
-                {"messages": [{"role": "user", "content": prompt}]}
-            )
-        structured = result.get("structured_response")
-        if structured is None:
-            raise RuntimeError("Agent did not return the required structured_response.")
-        return structured
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                async with semaphore:
+                    result = await agent.ainvoke(
+                        {"messages": [{"role": "user", "content": prompt}]}
+                    )
+                structured = result.get("structured_response")
+                if structured is None:
+                    raise RuntimeError("Agent did not return the required structured_response.")
+                return structured
+            except Exception as exc:
+                last_error = exc
+                await asyncio.sleep(1.0 + attempt)
+        raise last_error  # type: ignore[misc]
 
     async def mastermind(state: WorkflowState):
         emit(agent="mastermind", state="start")
