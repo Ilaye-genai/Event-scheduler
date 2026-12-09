@@ -81,7 +81,7 @@ The optional voice control sits underneath **“What else should the agents know
 
 **Streaming limitation:** Groq's documented Whisper transcription endpoint accepts an audio file and returns a transcription; it does not expose token-by-token live streaming. EventMind therefore gives near-live, incremental updates by transcribing short audio segments during recording. Each segment appears after that request completes, rather than word-by-word as audio enters the model. [Groq speech-to-text documentation](https://console.groq.com/docs/speech-to-text).
 
-Groq lists `whisper-large-v3-turbo` at $0.04 per audio hour with a minimum billed length of 10 seconds per request. Since dictation is split into about 10-second segments, a full one-minute dictation is typically up to six transcription requests. Check current pricing and account limits before public use.
+Groq lists `whisper-large-v3-turbo` at $0.04 per audio hour with a minimum billed length of 10 seconds per request. Since dictation is split into approximately 10-second segments with a small overlap, a full one-minute dictation can generate up to seven transcription requests, including the final partial segment. Check current pricing and account limits before public use.
 
 ## Update your existing Vercel deployment
 
