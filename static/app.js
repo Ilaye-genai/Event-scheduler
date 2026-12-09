@@ -29,5 +29,246 @@ async function start(e){e.preventDefault();$('#formError').hidden=true;const for
 function exportPlan(){const data={app:'EventMind',exported_at:new Date().toISOString(),input:state.input,strategy:state.strategy,results:state.results,reviews:state.reviews,all_approved:state.allApproved,review_passes:state.rounds,prompt_version:state.promptVersion,checklist_completed:[...state.completed]};const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='eventmind-plan.json';a.click();URL.revokeObjectURL(url)}
 function printPlan(){const old=state.tab;const parts=['schedule','budget','checklist'].map(k=>{state.tab=k;renderContent();return '<section class="print-section"><h2>'+k+'</h2>'+$('#deliverableContent').innerHTML+'</section>'}).join('');state.tab=old;$('#printDocument').innerHTML='<h1>'+esc(state.input?.event_type||'Event plan')+'</h1>'+parts;document.body.classList.add('printing-all');window.print();document.body.classList.remove('printing-all');renderContent()}
 function newPlan(){state.controller?.abort();reset();running(false);window.scrollTo({top:0,behavior:'smooth'})}
-function bind(){const today=new Date(),tomorrow=new Date(today.getFullYear(),today.getMonth(),today.getDate()+1),suggested=new Date(today.getFullYear(),today.getMonth(),today.getDate()+30);$('#eventDate').min=iso(tomorrow);$('#eventDate').value=iso(suggested);$('#eventForm').addEventListener('submit',start);$('#cancelButton').addEventListener('click',()=>state.controller?.abort());$('#downloadButton').addEventListener('click',exportPlan);$('#printButton').addEventListener('click',printPlan);$('#newPlanButton').addEventListener('click',newPlan);$$('.result-tab').forEach(b=>b.addEventListener('click',()=>setTabs(b.dataset.tab)));$('#notes').addEventListener('input',e=>$('#notesCount').textContent=e.target.value.length+' / 1200');$('#deliverableContent').addEventListener('change',e=>{const key=e.target.dataset.check;if(key){if(e.target.checked)state.completed.add(key);else state.completed.delete(key);renderContent()}})}
+
+const voiceState = {
+  active: false, stopping: false, stream: null, context: null, source: null,
+  processor: null, frames: [], frameCount: 0, queue: Promise.resolve(),
+  transcript: '', lastRendered: '', baseText: '', sampleRate: 0,
+  startedAt: 0, timer: null, segmentCount: 0, error: null
+};
+
+function setTheme(theme) {
+  const dark = theme === 'dark';
+  document.body.dataset.theme = dark ? 'dark' : 'light';
+  const toggle = $('#themeToggle');
+  if (toggle) {
+    toggle.setAttribute('aria-pressed', String(dark));
+    toggle.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
+    $('#themeGlyph').textContent = dark ? '☀' : '☾';
+    $('#themeLabel').textContent = dark ? 'Light mode' : 'Dark mode';
+  }
+  const meta = $('meta[name="theme-color"]');
+  if (meta) meta.content = dark ? '#11131a' : '#f6f5f1';
+  try { localStorage.setItem('eventmind-theme', dark ? 'dark' : 'light'); } catch (_) {}
+}
+
+function toggleTheme() {
+  setTheme(document.body.dataset.theme === 'dark' ? 'light' : 'dark');
+}
+
+function mergeFloatFrames(frames) {
+  const length = frames.reduce((sum, frame) => sum + frame.length, 0);
+  const merged = new Float32Array(length);
+  let offset = 0;
+  for (const frame of frames) {
+    merged.set(frame, offset);
+    offset += frame.length;
+  }
+  return merged;
+}
+
+function encodeWav(samples, sampleRate) {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const write = (offset, value) => {
+    for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i));
+  };
+  write(0, 'RIFF');
+  view.setUint32(4, 36 + samples.length * 2, true);
+  write(8, 'WAVE');
+  write(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  write(36, 'data');
+  view.setUint32(40, samples.length * 2, true);
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++, offset += 2) {
+    const sample = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+function removeRepeatedBoundary(previous, next) {
+  const left = previous.trim().split(/\\s+/).filter(Boolean);
+  const right = next.trim().split(/\\s+/).filter(Boolean);
+  const normal = word => word.toLowerCase().replace(/[^\\p{L}\\p{N}]/gu, '');
+  let overlap = 0;
+  for (let size = Math.min(12, left.length, right.length); size > 0; size--) {
+    const a = left.slice(-size).map(normal);
+    const b = right.slice(0, size).map(normal);
+    if (a.every((word, index) => word && word === b[index])) { overlap = size; break; }
+  }
+  return right.slice(overlap).join(' ');
+}
+
+function renderVoiceTranscript() {
+  const box = $('#notes');
+  const current = box.value;
+  if (voiceState.lastRendered && current.endsWith(voiceState.lastRendered)) {
+    voiceState.baseText = current.slice(0, -voiceState.lastRendered.length).trimEnd();
+  } else if (!voiceState.lastRendered) {
+    voiceState.baseText = current;
+  } else if (current !== voiceState.baseText) {
+    voiceState.baseText = current;
+  }
+  const prefix = voiceState.baseText.trimEnd();
+  box.value = [prefix, voiceState.transcript].filter(Boolean).join(prefix ? ' ' : '');
+  voiceState.lastRendered = voiceState.transcript;
+  $('#notesCount').textContent = box.value.length + ' / 1200';
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function queueVoiceSegment(samples) {
+  if (!samples || samples.length < voiceState.sampleRate * 0.5) return;
+  const wav = encodeWav(samples, voiceState.sampleRate);
+  const segmentNumber = ++voiceState.segmentCount;
+  voiceState.queue = voiceState.queue.then(async () => {
+    if (voiceState.error) return;
+    $('#speechStatus').textContent = 'Transcribing speech segment ' + segmentNumber + '…';
+    const form = new FormData();
+    form.append('audio', wav, 'dictation.wav');
+    const response = await fetch('/api/transcribe', { method: 'POST', body: form });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.detail || 'Speech transcription failed.');
+    const text = String(payload.text || '').trim();
+    if (text) {
+      const addition = voiceState.transcript
+        ? removeRepeatedBoundary(voiceState.transcript, text)
+        : text;
+      voiceState.transcript = [voiceState.transcript, addition].filter(Boolean).join(' ').trim();
+      renderVoiceTranscript();
+    }
+    if (voiceState.active) {
+      $('#speechStatus').textContent = text ? 'Live transcript updated. Keep speaking…' : 'Listening…';
+    }
+  }).catch(error => {
+    voiceState.error = error;
+    $('#speechStatus').textContent = error.message || 'Could not transcribe this segment.';
+    if (voiceState.active) setTimeout(() => stopDictation('error'), 0);
+  });
+}
+
+function formatRemaining(seconds) {
+  const safe = Math.max(0, seconds);
+  return '00:' + String(safe).padStart(2, '0') + ' remaining';
+}
+
+async function startDictation() {
+  const getUserMedia = navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!getUserMedia || !AudioContextClass) {
+    $('#speechStatus').textContent = 'This browser does not support microphone dictation. Try the latest Chrome or Safari.';
+    return;
+  }
+  if (!window.isSecureContext) {
+    $('#speechStatus').textContent = 'Microphone access requires a secure HTTPS connection.';
+    return;
+  }
+  try {
+    voiceState.error = null;
+    voiceState.transcript = '';
+    voiceState.lastRendered = '';
+    voiceState.baseText = $('#notes').value;
+    voiceState.frames = [];
+    voiceState.frameCount = 0;
+    voiceState.queue = Promise.resolve();
+    voiceState.segmentCount = 0;
+    voiceState.stream = await getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
+    voiceState.context = new AudioContextClass();
+    await voiceState.context.resume();
+    voiceState.sampleRate = voiceState.context.sampleRate;
+    voiceState.source = voiceState.context.createMediaStreamSource(voiceState.stream);
+    voiceState.processor = voiceState.context.createScriptProcessor(4096, 1, 1);
+    voiceState.processor.onaudioprocess = event => {
+      if (!voiceState.active) return;
+      const input = event.inputBuffer.getChannelData(0);
+      voiceState.frames.push(new Float32Array(input));
+      voiceState.frameCount += input.length;
+      const target = Math.round(voiceState.sampleRate * 10);
+      const overlap = Math.round(voiceState.sampleRate * 0.6);
+      if (voiceState.frameCount >= target) {
+        let combined = mergeFloatFrames(voiceState.frames);
+        while (combined.length >= target) {
+          queueVoiceSegment(combined.slice(0, target));
+          combined = combined.slice(target - overlap);
+        }
+        voiceState.frames = combined.length ? [combined] : [];
+        voiceState.frameCount = combined.length;
+      }
+      event.outputBuffer.getChannelData(0).fill(0);
+    };
+    voiceState.source.connect(voiceState.processor);
+    voiceState.processor.connect(voiceState.context.destination);
+    voiceState.startedAt = Date.now();
+    voiceState.active = true;
+    $('#voiceButtonLabel').textContent = 'Stop dictation';
+    $('#voiceButton').classList.add('is-recording');
+    $('#speechStatus').textContent = 'Listening. Your transcript will update as each segment is recognised.';
+    voiceState.timer = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - voiceState.startedAt) / 1000);
+      const remaining = Math.max(0, 60 - elapsed);
+      $('#voiceTimer').textContent = formatRemaining(remaining);
+      if (remaining <= 0) stopDictation('limit');
+    }, 250);
+    $('#voiceTimer').textContent = formatRemaining(60);
+  } catch (error) {
+    console.error('Microphone setup failed:', error);
+    voiceState.stream?.getTracks().forEach(track => track.stop());
+    voiceState.active = false;
+    $('#voiceButtonLabel').textContent = 'Dictate';
+    $('#voiceButton').classList.remove('is-recording');
+    $('#speechStatus').textContent = error.name === 'NotAllowedError'
+      ? 'Microphone permission was denied. Allow microphone access in your browser settings and try again.'
+      : 'Could not start the microphone. Please try again.';
+  }
+}
+
+async function stopDictation(reason = 'manual') {
+  if (voiceState.stopping || (!voiceState.active && !voiceState.stream)) return;
+  voiceState.stopping = true;
+  voiceState.active = false;
+  if (voiceState.timer) clearInterval(voiceState.timer);
+  voiceState.timer = null;
+
+  const remaining = mergeFloatFrames(voiceState.frames);
+  voiceState.frames = [];
+  voiceState.frameCount = 0;
+  if (remaining.length > voiceState.sampleRate * 0.6) queueVoiceSegment(remaining);
+
+  try { voiceState.processor?.disconnect(); } catch (_) {}
+  try { voiceState.source?.disconnect(); } catch (_) {}
+  voiceState.stream?.getTracks().forEach(track => track.stop());
+  voiceState.stream = null;
+  if (voiceState.context && voiceState.context.state !== 'closed') {
+    try { await voiceState.context.close(); } catch (_) {}
+  }
+  voiceState.context = null;
+  voiceState.processor = null;
+  voiceState.source = null;
+  $('#voiceButtonLabel').textContent = 'Dictate';
+  $('#voiceButton').classList.remove('is-recording');
+  $('#voiceButton').disabled = true;
+  $('#speechStatus').textContent = reason === 'limit'
+    ? 'One-minute limit reached. Dictation stopped automatically.'
+    : reason === 'error'
+      ? (voiceState.error?.message || 'Dictation stopped because transcription failed.')
+      : 'Dictation stopped. You can edit the transcript or tap Dictate again.';
+  await voiceState.queue;
+  if (voiceState.error) $('#speechStatus').textContent = voiceState.error.message || 'Transcription failed.';
+  else if (voiceState.transcript && reason !== 'limit') $('#speechStatus').textContent = 'Transcript ready. You can edit it before building your plan.';
+  else if (voiceState.transcript && reason === 'limit') $('#speechStatus').textContent = 'One-minute limit reached. Your transcript is ready to edit.';
+  $('#voiceTimer').textContent = 'Up to 60 seconds';
+  $('#voiceButton').disabled = false;
+  voiceState.stopping = false;
+}
+
+function bind(){const today=new Date(),tomorrow=new Date(today.getFullYear(),today.getMonth(),today.getDate()+1),suggested=new Date(today.getFullYear(),today.getMonth(),today.getDate()+30);$('#eventDate').min=iso(tomorrow);$('#eventDate').value=iso(suggested);$('#eventForm').addEventListener('submit',start);$('#cancelButton').addEventListener('click',()=>state.controller?.abort());$('#downloadButton').addEventListener('click',exportPlan);$('#printButton').addEventListener('click',printPlan);$('#newPlanButton').addEventListener('click',newPlan);$('.result-tab').forEach(b=>b.addEventListener('click',()=>setTabs(b.dataset.tab)));$('#notes').addEventListener('input',e=>$('#notesCount').textContent=e.target.value.length+' / 1200');$('#voiceButton').addEventListener('click',()=>voiceState.active?stopDictation('manual'):startDictation());$('#themeToggle').addEventListener('click',toggleTheme);let savedTheme='light';try{savedTheme=localStorage.getItem('eventmind-theme')||'light'}catch(_){}setTheme(savedTheme);$('#deliverableContent').addEventListener('change',e=>{const key=e.target.dataset.check;if(key){if(e.target.checked)state.completed.add(key);else state.completed.delete(key);renderContent()}})}
 document.addEventListener('DOMContentLoaded',bind);
