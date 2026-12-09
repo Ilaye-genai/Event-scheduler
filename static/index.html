@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10111b">
+  <meta name="description" content="Plan an event with three collaborating AI agents. Get a schedule, budget split and actionable checklist.">
+  <title>EventMind — Your event, thoughtfully planned</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="EventMind home">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span>eventmind</span>
+      </a>
+      <div class="topbar-meta">
+        <span class="live-indicator"><i></i> AI planning studio</span>
+        <span class="version-label">3-agent workflow</span>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-line"></span> LESS CHAOS. MORE CLARITY.</p>
+          <h1 id="hero-title">Make room for<br><em>the good stuff.</em></h1>
+          <p class="hero-description">Tell EventMind what you're planning. Three AI agents will turn the details into a practical schedule, a balanced budget and a checklist that keeps the important things from slipping through.</p>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+          <div class="orbit-core"><span>EM</span></div>
+          <span class="orbit-dot dot-a"></span><span class="orbit-dot dot-b"></span><span class="orbit-dot dot-c"></span>
+          <div class="art-caption"><b>3 agents</b><span>one shared plan</span></div>
+        </div>
+      </section>
+
+      <section class="planner-card" aria-labelledby="form-title">
+        <div class="section-heading">
+          <div><p class="section-kicker">01 / THE BRIEF</p><h2 id="form-title">Start with the essentials</h2><p class="section-subtitle">A few details help your agents make the plan relevant and realistic.</p></div>
+          <span class="required-note"><span>*</span> Required fields</span>
+        </div>
+        <form id="eventForm" novalidate>
+          <div class="form-grid">
+            <div class="field field-wide"><label for="eventType">What are you planning? <span>*</span></label><input id="eventType" name="event_type" type="text" maxlength="80" placeholder="e.g. Product launch, wedding reception, team retreat" value="Product launch party" required></div>
+            <div class="field"><label for="eventDate">Event date <span>*</span></label><input id="eventDate" name="date" type="date" required></div>
+            <div class="field"><label for="guests">Number of guests <span>*</span></label><input id="guests" name="guests" type="number" min="1" max="100000" step="1" value="60" required></div>
+            <div class="field"><label for="budget">Total budget <span>*</span></label><input id="budget" name="budget" type="number" min="1.00" step="0.01" value="500000" required></div>
+            <div class="field"><label for="currency">Currency <span>*</span></label><select id="currency" name="currency"><option value="NGN" selected>NGN — Nigerian naira</option><option value="USD">USD — US dollar</option><option value="GBP">GBP — British pound</option><option value="EUR">EUR — euro</option><option value="GHS">GHS — Ghanaian cedi</option><option value="KES">KES — Kenyan shilling</option><option value="ZAR">ZAR — South African rand</option><option value="CAD">CAD — Canadian dollar</option><option value="AUD">AUD — Australian dollar</option></select></div>
+            <div class="field"><label for="location">City or location <span class="optional">Optional</span></label><input id="location" name="location" type="text" maxlength="120" placeholder="e.g. Port Harcourt, Nigeria"></div>
+            <div class="field"><label for="format">Event format</label><select id="format" name="event_format"><option value="in_person" selected>In person</option><option value="virtual">Virtual</option><option value="hybrid">Hybrid</option><option value="undecided">Not decided yet</option></select></div>
+            <div class="field field-wide"><label for="notes">What else should the agents know? <span class="optional">Optional</span></label><textarea id="notes" name="notes" rows="3" maxlength="1200" placeholder="Theme, venue status, must-have activities, dietary needs, accessibility requirements, or other constraints..."></textarea><div class="field-foot"><span>More context leads to a more tailored plan.</span><span id="notesCount">0 / 1200</span></div></div>
+          </div>
+          <div class="form-actions"><p class="privacy-note"><span class="lock-icon" aria-hidden="true">⌑</span> Your brief is used to generate this plan. It is not a booking.</p><div class="action-buttons"><button id="cancelButton" class="button button-quiet" type="button" hidden>Cancel run</button><button id="submitButton" class="button button-primary" type="submit"><span>Build my event plan</span><span class="button-arrow" aria-hidden="true">↗</span></button></div></div>
+        </form>
+        <div id="formError" class="form-error" role="alert" hidden></div>
+      </section>
+
+      <section class="agents-section" aria-labelledby="agents-title">
+        <div class="section-heading compact-heading"><div><p class="section-kicker">02 / THE STUDIO</p><h2 id="agents-title">Meet your planning team</h2></div><span class="workflow-caption"><span class="workflow-pulse"></span> <span id="workflowStatus">Standing by</span></span></div>
+        <div class="agent-grid" aria-live="polite">
+          <article class="agent-card" id="agent-mastermind" data-agent="mastermind"><div class="agent-card-top"><span class="agent-index">01</span><span class="agent-state"><i></i><span class="agent-state-text">Waiting</span></span></div><div class="agent-icon mastermind-icon" aria-hidden="true"><span>✳</span></div><h3>Mastermind</h3><p class="agent-role">The strategist</p><p class="agent-description">Breaks the brief into three focused work packages, spots dependencies and sets the direction.</p><div class="agent-log" aria-label="Mastermind activity"><span class="log-placeholder">Ready to map the work.</span></div></article>
+          <article class="agent-card" id="agent-workhorse" data-agent="workhorse"><div class="agent-card-top"><span class="agent-index">02</span><span class="agent-state"><i></i><span class="agent-state-text">Waiting</span></span></div><div class="agent-icon workhorse-icon" aria-hidden="true"><span>↗</span></div><h3>Workhorse</h3><p class="agent-role">The builder</p><p class="agent-description">Turns the assignments into a detailed schedule, cost split and actionable checklist.</p><div class="agent-log" aria-label="Workhorse activity"><span class="log-placeholder">Ready to build the plan.</span></div></article>
+          <article class="agent-card" id="agent-devil" data-agent="devil"><div class="agent-card-top"><span class="agent-index">03</span><span class="agent-state"><i></i><span class="agent-state-text">Waiting</span></span></div><div class="agent-icon devil-icon" aria-hidden="true"><span>⌕</span></div><h3>Devil's Advocate</h3><p class="agent-role">The quality check</p><p class="agent-description">Challenges gaps, checks the numbers and dates, then sends fixes back to Workhorse.</p><div class="agent-log" aria-label="Devil's Advocate activity"><span class="log-placeholder">Ready to challenge the details.</span></div></article>
+        </div>
+        <div class="workflow-footnote"><span class="workflow-line"></span><span>Mastermind assigns</span><span class="workflow-chevron">›</span><span>Workhorse creates</span><span class="workflow-chevron">›</span><span>Devil's Advocate reviews</span><span class="workflow-line"></span></div>
+      </section>
+
+      <section id="resultsSection" class="results-section" aria-labelledby="resultsTitle" hidden>
+        <div class="results-header"><div class="results-heading-copy"><p class="section-kicker">03 / YOUR EVENT PLAN</p><h2 id="resultsTitle">A plan is taking shape.</h2><p id="resultsSummary" class="results-summary">Your agents are working through the brief.</p></div><div class="results-actions"><button id="downloadButton" class="button button-outline" type="button"><span aria-hidden="true">↓</span> Export plan</button><button id="printButton" class="button button-outline" type="button"><span aria-hidden="true">▤</span> Print</button></div></div>
+        <div id="planMeta" class="plan-meta" aria-label="Event overview"></div>
+        <div id="assumptionsPanel" class="assumptions-panel" hidden><details><summary>Planning assumptions and items to confirm <span class="summary-chevron">⌄</span></summary><div id="assumptionsContent" class="assumptions-content"></div></details></div>
+        <div class="deliverable-heading"><div><p class="section-kicker">THE DELIVERABLES</p><h3>Everything in one place</h3></div><span id="overallReview" class="review-pill review-pending"><i></i> In progress</span></div>
+        <div class="result-tabs" role="tablist" aria-label="Event plan deliverables"><button class="result-tab" id="tab-schedule" type="button" role="tab" aria-selected="true" aria-controls="resultPanel" data-tab="schedule"><span class="tab-number">01</span><span>Schedule</span><i class="tab-status"></i></button><button class="result-tab" id="tab-budget" type="button" role="tab" aria-selected="false" aria-controls="resultPanel" data-tab="budget"><span class="tab-number">02</span><span>Budget split</span><i class="tab-status"></i></button><button class="result-tab" id="tab-checklist" type="button" role="tab" aria-selected="false" aria-controls="resultPanel" data-tab="checklist"><span class="tab-number">03</span><span>Checklist</span><i class="tab-status"></i></button></div>
+        <div id="resultPanel" class="result-panel" role="tabpanel" aria-labelledby="tab-schedule" tabindex="0"><div id="deliverableContent"></div></div>
+        <div class="closing-note"><span class="closing-mark" aria-hidden="true">✳</span><p><b>A thoughtful first draft, not a confirmed booking.</b> Treat suggested costs and timings as planning estimates. Verify venue availability, supplier quotes, local requirements and safety arrangements before making commitments.</p></div>
+        <div class="new-plan-row"><button id="newPlanButton" class="text-button" type="button">← Start a new plan</button><span id="revisionNote" class="revision-note"></span></div>
+      </section>
+      <footer class="footer"><span>EVENTMIND <span class="footer-dot">·</span> PLAN WITH INTENTION</span><span>Mastermind <i>×</i> Workhorse <i>×</i> Devil's Advocate</span></footer>
+    </main>
+  </div>
+  <div id="printDocument" class="print-document" aria-hidden="true"></div>
+</body>
+</html>
