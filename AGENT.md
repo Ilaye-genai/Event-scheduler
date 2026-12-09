@@ -1,10 +1,10 @@
 # EventMind Agent Operating Guide
 
 **Prompt set:** 2.0.0  
-**Orchestrator:** LangGraph  
+**Agent API:** LangChain `langchain.agents.create_agent`  \n**Workflow orchestration:** LangGraph  
 **Agents:** Mastermind, Workhorse, Devil's Advocate
 
-This file is the shared operating contract for AI coding agents and maintainers working on EventMind. The executable role prompts live in `eventmind/prompts.py`; keep that source and this guide consistent.
+This file is the shared operating contract for AI coding agents and maintainers working on EventMind. The three LLM roles must be instantiated with `langchain.agents.create_agent`. LangGraph coordinates the application workflow and review loop; do not use the deprecated `langgraph.prebuilt.create_react_agent`. The executable role prompts live in `eventmind/prompts.py`; keep that source and this guide consistent. The configured provider is DeepSeek via its OpenAI-compatible API.
 
 ## Product objective
 
@@ -60,7 +60,7 @@ The agents create planning drafts. They do not book services, spend money or con
 - Keep schemas, prompt output requirements and frontend renderers aligned.
 - Treat model output as untrusted input; validate it before rendering or using it in calculations.
 - Prefer deterministic Python for arithmetic, dates, validation, permissions and routing.
-- Keep provider calls bounded by configured concurrency and revision limits.
+- Keep provider calls bounded by configured concurrency and revision limits.\n- Use `DEEPSEEK_API_KEY`, `MODEL_PROVIDER=deepseek` and `MODEL=deepseek-flash` by default; never add provider secrets to source control.
 - Make failures explicit and recoverable. Do not silently fabricate a successful plan.
 - Add or update tests when changing schemas, prompts, checks, routing or event payloads.
 - Keep prompts versioned and document intentional behavior changes.
