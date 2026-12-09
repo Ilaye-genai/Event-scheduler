@@ -36,7 +36,7 @@ This document describes the capabilities agents may use while planning and maint
 ## Coding and maintenance skills
 
 - Read the existing implementation before editing; preserve the FastAPI + LangGraph architecture unless a deliberate migration is approved.
-- Keep agent prompts in `eventmind/prompts.py`, schemas in `eventmind/schemas.py`, deterministic planning logic in `eventmind/planning.py`, and graph nodes/routing in `eventmind/agents.py`.
+- Build the three LLM roles with `langchain.agents.create_agent`; do not use deprecated `langgraph.prebuilt.create_react_agent`.\n- Keep LangGraph for workflow orchestration and revision routing.\n- Use the DeepSeek OpenAI-compatible API through `langchain-openai`, with `deepseek-flash` as the default model.\n- Keep agent prompts in `eventmind/prompts.py`, schemas in `eventmind/schemas.py`, deterministic planning logic in `eventmind/planning.py`, and agent construction/routing in `eventmind/agents.py`.
 - Keep browser behavior in `static/app.js`, markup in `static/index.html`, and styles in `static/styles.css`.
 - Run `pytest -q` and relevant syntax checks after changes.
 - Update README and tests when changing setup, environment variables, endpoints or workflow behavior.
