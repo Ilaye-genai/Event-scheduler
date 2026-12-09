@@ -23,6 +23,9 @@ def test_static_assets_are_served():
     assert "--purple" in styles.text
     assert script.status_code == 200
     assert "consume" in script.text
+    live = client.get("/static/live.js")
+    assert live.status_code == 200
+    assert "displayVenues" in live.text
 
 
 def test_plan_endpoint_streams_workflow_events(monkeypatch):
@@ -32,9 +35,9 @@ def test_plan_endpoint_streams_workflow_events(monkeypatch):
     class FakeWorkflow:
         async def astream(self, graph_input, stream_mode):
             assert graph_input["inp"]["event_type"] == "Community meetup"
-            assert stream_mode == "updates"
-            yield {"mastermind": {"events": [{"type": "plan", "summary": "A test plan."}]}}
-            yield {"finalize": {"events": [{"type": "final", "results": {}}]}}
+            assert stream_mode == ["updates", "custom"]
+            yield ("updates", {"mastermind": {"events": [{"type": "plan", "summary": "A test plan."}]}})
+            yield ("updates", {"finalize": {"events": [{"type": "final", "results": {}}]}})
 
     monkeypatch.setattr("app.build_workflow", lambda: FakeWorkflow())
     payload = {
