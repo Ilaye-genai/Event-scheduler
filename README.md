@@ -1,38 +1,88 @@
 # EventMind 2.0
 
-**A three-agent event planning studio.** Give it an event type, date, budget and guest count. Mastermind creates the work plan, Workhorse builds the schedule, budget split and checklist, and Devil's Advocate audits each deliverable and sends rejected work back for revision.
+**A three-agent event planning studio.** Give it an event type, date, budget and guest count. Mastermind creates the strategy, Workhorse builds the schedule, budget and checklist, and Devil's Advocate audits the deliverables and requests revisions where needed.
 
-This rebuild keeps the hackathon's core requirement intact while fixing the original application's missing-file, planning, arithmetic, review-loop and interaction problems.
+## AI provider and model
+
+EventMind is configured to use **DeepSeek** through its OpenAI-compatible API. The default model is:
+
+- Model API name: `deepseek-flash`
+- Model served: **DeepSeek-V4.1-Flash-1017**
+- Base URL: `https://api.deepseek.com`
+
+DeepSeek's API documentation currently recommends the `deepseek-flash` API name for its latest Flash model. It supports tool calling and structured output, which this application uses for typed agent responses. The model is a good default for multi-agent planning because it balances capability, speed and cost. For especially difficult reasoning tasks, DeepSeek also lists `deepseek-v4-pro`, but it is more expensive.
+
+Official references:
+- [DeepSeek API quick start](https://api-docs.deepseek.com/)
+- [DeepSeek models and pricing](https://api-docs.deepseek.com/quick_start/pricing/)
+- [DeepSeek API change log](https://api-docs.deepseek.com/updates/)
+- [LangChain create_agent documentation](https://docs.langchain.com/oss/python/langchain/agents)
+
+## Agent architecture
+
+The three LLM agents are built with **`from langchain.agents import create_agent`**. The application uses LangGraph to coordinate their workflow and revision loop. It does **not** use the deprecated `langgraph.prebuilt.create_react_agent`.
+
+1. **Mastermind — strategy and delegation**
+   - Creates exactly three work packages: schedule, budget and checklist.
+   - Identifies assumptions, dependencies and risks.
+2. **Workhorse — delivery**
+   - Produces the schedule, budget allocation and actionable checklist using Pydantic structured-output schemas.
+   - Revises deliverables when the reviewer returns actionable feedback.
+3. **Devil's Advocate — quality control**
+   - Combines model review with deterministic Python checks.
+   - Requests revisions for material issues and preserves unresolved concerns.
+
+The workflow starts with a draft and allows up to `MAX_REVISIONS` revision passes.
 
 ## What the application does
 
-1. **Mastermind — strategy and delegation**
-   - Creates one work package for each required deliverable.
-   - Identifies assumptions, dependencies and risks.
-2. **Workhorse — delivery**
-   - Builds an event timeline with pre-event milestones, an event-day run of show and post-event closeout.
-   - Creates a category-based budget allocation, including contingency.
-   - Creates an actionable, prioritised checklist with dates.
-3. **Devil's Advocate — quality control**
-   - Runs deterministic checks for date windows, minimum coverage and exact budget arithmetic.
-   - Uses a separate LLM review to identify missing or unrealistic planning details.
-   - Sends concrete feedback back to Workhorse for up to `MAX_REVISIONS` revision passes.
+- Responsive web interface with streamed agent progress.
+- Schedule milestones and event-day run of show.
+- Budget allocation normalised in Python so line items add up exactly to the entered budget.
+- Contingency allocation between 5% and 15%.
+- Checklist with priorities and event-relative due dates.
+- Review status and unresolved concerns.
+- JSON export, print support and health endpoint.
+- Input validation, bounded model concurrency, cancellation and user-friendly errors.
 
-A plan is still returned when a section does not pass after the configured revision limit. That section is clearly marked with its unresolved review issues; the app does not pretend that it passed.
+The app is a planning assistant. It does not book venues, contact suppliers, process payments, retrieve live vendor prices or persist plans to user accounts.
 
-## Improvements in this rebuild
+## Configure the API key
 
-- Rebuilt the interface with a responsive layout, clear form hierarchy, live agent activity, accessible tabs, review states and readable deliverable views.
-- Added currency selection (NGN by default), optional location, event format and planning notes.
-- Fixed the static-file mismatch: the original API served `static/index.html` and mounted a `static/` directory that were not included in the supplied project.
-- Reworked prompts into versioned templates in `eventmind/prompts.py`; user-entered notes are treated as data, not instructions to the agents.
-- Replaced LLM budget arithmetic with deterministic percentage normalisation and cent-level allocation, so the line items add up exactly to the entered budget.
-- Calculates schedule dates and checklist due dates from event-relative offsets rather than trusting model-generated date strings.
-- Added stricter input validation, timezone-aware date validation, bounded concurrency, error messages, cancellation and health checks.
-- Fixed the review logic so deterministic or LLM issues cannot be silently discarded when the reviewer approves a draft.
-- Added revision limits with visible unresolved concerns instead of an inaccurate blanket approval.
-- Added checklist completion tracking for the active page, JSON export and browser print support.
-- Added tests for input validation, date calculations, budget arithmetic, prompt guardrails, the homepage and health endpoint.
+1. Create a DeepSeek API key from the [DeepSeek Platform](https://platform.deepseek.com/api_keys).
+2. Add it to your deployment's server-side environment variables. Never put it in frontend code, commit it to GitHub or paste it into an event description.
+
+Use these values:
+
+```dotenv
+MODEL_PROVIDER=deepseek
+MODEL=deepseek-flash
+DEEPSEEK_API_KEY=your_real_deepseek_api_key
+APP_TIMEZONE=Africa/Lagos
+MAX_REVISIONS=2
+MAX_PARALLEL_CALLS=3
+```
+
+You do not need an Anthropic key or an OpenAI key for this configuration.
+
+## Update your existing Vercel deployment
+
+Since the app is already deployed and working:
+
+1. Open your project in the [Vercel Dashboard](https://vercel.com/dashboard).
+2. Go to **Settings → Environment Variables**.
+3. Add `DEEPSEEK_API_KEY` and paste your actual DeepSeek key as its value.
+4. Add or update:
+   - `MODEL_PROVIDER` = `deepseek`
+   - `MODEL` = `deepseek-flash`
+   - `APP_TIMEZONE` = `Africa/Lagos`
+   - `MAX_REVISIONS` = `2`
+   - `MAX_PARALLEL_CALLS` = `3`
+5. Apply the variables to the environments you use (Production, Preview, and/or Development).
+6. Go to **Deployments** and redeploy the latest deployment so the new environment variables are loaded.
+7. Open the live URL and generate a small test plan. A successful homepage load alone does not test the DeepSeek key; run an actual plan.
+
+If Vercel still reports an authentication or provider error, check the deployment's runtime logs and confirm the key is active and has API balance/credits. API usage is billed separately by DeepSeek.
 
 ## Run locally
 
@@ -42,30 +92,19 @@ Python 3.11 or newer is recommended.
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
+.\\.venv\\Scripts\\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Open `.env` and add a real API key. The default is Anthropic:
-
-```dotenv
-MODEL_PROVIDER=anthropic
-MODEL=claude-sonnet-4-5
-ANTHROPIC_API_KEY=your_real_key_here
-APP_TIMEZONE=Africa/Lagos
-```
-
-To use OpenAI instead, set `MODEL_PROVIDER=openai`, set `MODEL` to a model available to your API account, and provide `OPENAI_API_KEY`.
-
-Start the app:
+Add your DeepSeek key to `.env`, then run:
 
 ```powershell
 uvicorn app:app --reload
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The health endpoint is [http://127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health).
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Health check: [http://127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health).
 
 ### macOS / Linux
 
@@ -75,94 +114,61 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 cp .env.example .env
-# Add your provider API key to .env, then:
+# Add DEEPSEEK_API_KEY to .env, then:
 uvicorn app:app --reload
 ```
 
-## Deploy and test from a phone (Render)
+## Deploy with Render (alternative)
 
-You do not need your laptop switched on. Render builds and runs the app from GitHub in its cloud.
+The repository includes `render.yaml` configured for DeepSeek.
 
-1. Open [Render](https://render.com/) in your phone browser and sign in.
-2. Connect your GitHub account and authorise access to `Ilaye-genai/Event-scheduler`.
-3. In the Render dashboard, choose **New → Blueprint** and select this repository. Render reads `render.yaml`. If you prefer manual setup, choose **New → Web Service` and use the settings below.
-4. Open the created service's **Environment** page. Add `ANTHROPIC_API_KEY` with your real provider key. Keep it private; never put it in GitHub or the app's browser form. The blueprint defaults to Anthropic. For OpenAI, set `MODEL_PROVIDER=openai`, choose a model available to your account, and add `OPENAI_API_KEY`.
-5. Save the environment changes and deploy/redeploy the service.
-6. Wait for the deploy to report **Live**, then open the HTTPS `.onrender.com` URL on your phone. Submit a small test event to exercise the actual agents.
+1. Open [Render](https://render.com/) and create a Blueprint from this GitHub repository.
+2. In the service's **Environment** page, add `DEEPSEEK_API_KEY` as a secret.
+3. Deploy/redeploy and open the generated HTTPS URL.
+4. Generate a test plan to verify the provider integration.
 
-Manual Web Service settings if needed:
-- Repository: `Ilaye-genai/Event-scheduler`
-- Runtime: Python
-- Build command: `pip install -r requirements.txt`
-- Start command: `uvicorn app:app --host 0.0.0.0 --port $PORT`
-- Health check path: `/api/health`
-- Environment: `MODEL_PROVIDER=anthropic`, `MODEL=claude-sonnet-4-5`, `APP_TIMEZONE=Africa/Lagos`, `MAX_REVISIONS=2`, plus the provider API key as a secret.
+Manual settings: Python runtime; build command `pip install -r requirements.txt`; start command `uvicorn app:app --host 0.0.0.0 --port $PORT`; health path `/api/health`.
 
-The service uses `/api/health` as its health check. A successful health check confirms that the web server is running; it does **not** prove the model key works. Run a real plan to test the provider connection.
+Render's free web services may spin down after inactivity, and provider API usage is not included in hosting. Check current platform pricing and limits before relying on a free tier.
 
-### Free-tier behaviour
-
-Render offers free web services for testing, but free services spin down after 15 minutes without traffic and can take about a minute to wake. The free filesystem is ephemeral, so this app must not rely on local files for permanent plan storage. Provider API usage is separate and may cost money. Check your provider's billing and set usage limits before testing.
-
-### Other option: Railway
-
-Railway can also deploy from GitHub. Create a project from this repository, add the same environment variables in the service's **Variables** tab (its Raw Editor can accept dotenv-style variables), then generate a public domain in service networking settings. Railway's pricing/credits depend on the current account offer; do not assume it is permanently free.
-
-## Agent reference documents
-
-- `AGENT.md` — roles, responsibilities and orchestration contract.
-- `SKILLS.md` — planning, quality and maintenance capabilities.
-- `SAFETY.md` — prompt-injection, secrets, privacy, tool permissions and release safeguards.
-
-These documents complement the executable prompts in `eventmind/prompts.py`; update both when changing agent behaviour.
-
-## Run tests
+## Tests
 
 ```bash
 pip install -r requirements-dev.txt
 pytest -q
 ```
 
-The unit tests do not make live model calls. To test the full agent workflow, configure a provider key and run an event through the web interface.
+The automated tests do not make live DeepSeek API calls. A real end-to-end test requires a valid `DEEPSEEK_API_KEY`.
 
 ## Project structure
 
 ```text
 EventMind/
-├── app.py                     # FastAPI routes and SSE response stream
+├── app.py
 ├── eventmind/
-│   ├── agents.py               # LangGraph nodes and review/revision routing
-│   ├── config.py               # Provider, timezone and concurrency settings
-│   ├── planning.py             # Date enrichment, exact budget math and hard checks
-│   ├── prompts.py              # Versioned prompts for all three agents
-│   └── schemas.py              # Pydantic input and structured-output schemas
+│   ├── agents.py       # create_agent workers + LangGraph orchestration
+│   ├── config.py       # DeepSeek configuration
+│   ├── planning.py     # date enrichment, budget math and hard checks
+│   ├── prompts.py      # versioned agent prompts
+│   └── schemas.py      # Pydantic input/output schemas
 ├── static/
-│   ├── app.js                  # Streaming UI, agent states and deliverable rendering
-│   ├── index.html              # Application interface
-│   └── styles.css              # Responsive design and print styles
+│   ├── app.js
+│   ├── index.html
+│   └── styles.css
 ├── tests/
-│   ├── test_app.py
-│   └── test_planning.py
 ├── .env.example
-├── .gitignore
-├── REBUILD_NOTES.md           # source review, implementation changes and scope notes
+├── AGENT.md
+├── SKILLS.md
+├── SAFETY.md
 ├── render.yaml
 ├── requirements.txt
 └── requirements-dev.txt
 ```
 
-## What is intentionally not included
+## Safety and deployment notes
 
-- **Vendor booking, payment processing or real-time price lookup:** the prompt asks for planning deliverables, not external transactions. Prices and availability must be confirmed by the organiser.
-- **Calendar, email, ticketing or messaging integrations:** not part of the supplied brief and would require accounts, permissions and additional secrets.
-- **Persistent user accounts or cloud-stored projects:** plans are generated for the current session and can be exported as JSON. Checklist completion is kept in the current browser session only.
-- **Production authentication and rate limiting:** the hackathon app is a public demo API. Add identity, request limits and provider-spend controls before exposing it to high traffic; otherwise anonymous users may trigger model usage.
-- **Automatic legal or permit decisions:** the agents can flag items to verify, but they do not make authoritative legal or safety determinations.
-- **Guaranteed approval:** the reviewer can still find unresolved concerns after the revision limit. Those concerns remain visible rather than being hidden.
-
-## Notes and limitations
-
-- The app needs an API key for the selected model provider to generate plans. The landing page and health endpoint can load without one.
-- The default model name is configurable. Change `MODEL` if that model is not available to your provider account.
-- The quality of the output depends on the model. Devil's Advocate is a useful second opinion, not a replacement for a professional event producer or organiser review.
-- A date is interpreted in `APP_TIMEZONE` (default `Africa/Lagos`). Change that setting for a different primary audience.
+- Keep `DEEPSEEK_API_KEY` on the server only. Do not expose it in browser JavaScript or commit it.
+- Public unauthenticated deployments can allow others to trigger API usage. Before sharing widely, add authentication, request rate limits and provider-spend controls.
+- The health endpoint confirms that the web server is running; it does not verify the API key or model. Test by generating a plan.
+- Model output is validated against schemas, while budget calculations and date enrichment remain deterministic Python operations.
+- The agents do not provide professional legal, safety or event-production certification. Confirm important local requirements with qualified people.
