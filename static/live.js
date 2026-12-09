@@ -234,6 +234,7 @@
     return panel;
   }
   async function displayVenues(data, planning = false) {
+    const seq = ++stateLive.venuesSeq;
     const panel = ensureVenuePanel(); panel.hidden = false;
     const venues = data?.venues || [], message = $("#venueMsg"), list = $("#venueList"), map = $("#venueMap");
     $("#venueTitle").textContent = data?.ok ? (planning ? "Venues the agents can consider" : "Venues near " + (data.center?.label || data.query)) : "Location preview";
@@ -242,16 +243,23 @@
     list.replaceChildren(); map.hidden = !data?.ok;
     if (!data?.ok) return;
     venues.forEach((venue, index) => {
-      const card = document.createElement("div"); card.className = "vcard"; card.tabIndex = 0; card.dataset.index = index;
+      const card = document.createElement("div"); card.className = "vcard"; card.tabIndex = 0; card.setAttribute("role", "button"); card.setAttribute("aria-label", "Show " + venue.name + " on the map"); card.dataset.index = index;
       const name = document.createElement("b"); name.textContent = venue.name;
       const detail = document.createElement("small"); detail.textContent = venue.kind + " · " + venue.distance_km + " km away" + (venue.address ? " · " + venue.address : "");
       const links = document.createElement("div"); links.className = "vlinks";
       const mapsLink = document.createElement("a"); mapsLink.href = "https://www.google.com/maps/search/?api=1&query=" + venue.lat + "," + venue.lon;
       mapsLink.target = "_blank"; mapsLink.rel = "noopener"; mapsLink.textContent = "Open in Maps"; links.append(mapsLink);
-      if (venue.website) { const website = document.createElement("a"); website.href = venue.website; website.target = "_blank"; website.rel = "noopener noreferrer"; website.textContent = "Website"; links.append(website); }
+      if (venue.website) {
+        try {
+          const websiteUrl = new URL(venue.website, window.location.origin);
+          if (websiteUrl.protocol === "https:" || websiteUrl.protocol === "http:") {
+            const website = document.createElement("a"); website.href = websiteUrl.href;
+            website.target = "_blank"; website.rel = "noopener noreferrer"; website.textContent = "Website"; links.append(website);
+          }
+        } catch { /* Ignore malformed venue website values. */ }
+      }
       card.append(name, detail, links); list.append(card);
     });
-    const seq = ++stateLive.venuesSeq;
     try {
       const L = await loadLeaflet(); if (seq !== stateLive.venuesSeq) return;
       if (!stateLive.map) {
@@ -266,10 +274,17 @@
         const popup = document.createElement("div"); popup.textContent = venue.name + " · " + venue.distance_km + " km";\n        const marker = L.marker([venue.lat, venue.lon]).addTo(stateLive.layer).bindPopup(popup);
         stateLive.markers.push(marker); points.push([venue.lat, venue.lon]);
       });
-      list.onclick = event => {
-        const card = event.target.closest(".vcard"); if (!card) return;
+      const focusVenue = card => {
         const marker = stateLive.markers[Number(card.dataset.index)];
         if (marker) { stateLive.map.flyTo(marker.getLatLng(), 16); marker.openPopup(); }
+      };
+      list.onclick = event => {
+        const card = event.target.closest(".vcard"); if (card) focusVenue(card);
+      };
+      list.onkeydown = event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        const card = event.target.closest(".vcard"); if (!card) return;
+        event.preventDefault(); focusVenue(card);
       };
       setTimeout(() => { stateLive.map.invalidateSize(); if (points.length > 1) stateLive.map.fitBounds(points, { padding: [24, 24], maxZoom: 16 }); else center.openPopup(); }, 100);
     } catch {
@@ -281,7 +296,11 @@
     const input = $("#location"); if (!input) return;
     const lookup = async () => {
       const query = input.value.trim();
-      if (query.length < 2 || $("#format")?.value === "virtual") { if ($("#venuePanel")) $("#venuePanel").hidden = true; return; }
+      if (query.length < 2 || $("#format")?.value === "virtual") {
+        stateLive.venuesSeq++;
+        if ($("#venuePanel")) $("#venuePanel").hidden = true;
+        return;
+      }
       const panel = ensureVenuePanel(); panel.hidden = false; $("#venueTitle").textContent = "Searching nearby venues…";
       try {
         const eventType = $('[name="event_type"]')?.value || "";
