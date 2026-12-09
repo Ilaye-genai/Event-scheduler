@@ -51,3 +51,27 @@ def test_plan_endpoint_streams_workflow_events(monkeypatch):
     assert '"type": "plan"' in response.text
     assert '"type": "final"' in response.text
     assert '"type": "complete"' in response.text
+
+
+
+def test_transcribe_requires_groq_api_key(monkeypatch):
+    from io import BytesIO
+
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    response = TestClient(app).post(
+        "/api/transcribe",
+        files={"audio": ("dictation.wav", BytesIO(b"RIFF" + b"\x00" * 40 + b"WAVE"), "audio/wav")},
+    )
+    assert response.status_code == 503
+    assert "GROQ_API_KEY" in response.json()["detail"]
+
+
+def test_transcribe_rejects_non_wav_audio(monkeypatch):
+    from io import BytesIO
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    response = TestClient(app).post(
+        "/api/transcribe",
+        files={"audio": ("dictation.wav", BytesIO(b"not a wav file"), "audio/wav")},
+    )
+    assert response.status_code == 400
